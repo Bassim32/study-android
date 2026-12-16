@@ -11,7 +11,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
-    <queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>
+    <queries><intent><action android:name="android.speech.RecognitionService"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
     <application
         android:label="دراسة حول العالم"
         android:icon="@mipmap/ic_launcher"
