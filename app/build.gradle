@@ -6,7 +6,7 @@ android {
         applicationId 'io.github.bassim32.twa'
         minSdk 24
         targetSdk 34
-        versionCode (System.getenv('VERSION_CODE') ?: '100').toInteger()
+        versionCode = Integer.parseInt(System.getenv('VERSION_CODE') ?: '100')
         versionName '2.0'
     }
     signingConfigs {
@@ -23,7 +23,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig (System.getenv('KEYSTORE_PATH') ? signingConfigs.release : signingConfigs.debug)
+            signingConfig = (System.getenv('KEYSTORE_PATH') ? signingConfigs.release : signingConfigs.debug)
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
