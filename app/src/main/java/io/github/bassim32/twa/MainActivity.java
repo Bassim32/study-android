@@ -12,6 +12,9 @@ import android.os.Environment;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import java.util.Locale;
 import android.view.View;
 import android.webkit.*;
 import java.util.ArrayList;
@@ -24,6 +27,7 @@ public class MainActivity extends Activity {
     ValueCallback<Uri[]> fileCb;
     PermissionRequest pendingWeb;
     GeolocationPermissions.Callback pendingGeo; String pendingGeoOrigin;
+    TextToSpeech tts; boolean ttsReady = false;
     SpeechRecognizer sr; boolean srCont = false, srRunning = false; String srLang = "ar-IQ";
 
     @Override protected void onCreate(Bundle b) {
@@ -37,6 +41,15 @@ public class MainActivity extends Activity {
         s.setUserAgentString(s.getUserAgentString().replace("; wv", "") + " StudyApp/2.0");
         CookieManager.getInstance().setAcceptCookie(true);
         web.addJavascriptInterface(new Bridge(), "AndroidSR");
+        web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
+        tts = new TextToSpeech(this, st -> {
+            ttsReady = (st == TextToSpeech.SUCCESS);
+            if (ttsReady) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) { js("window.__ttsEvt&&window.__ttsEvt(" + id + ",'start')"); }
+                @Override public void onDone(String id) { js("window.__ttsEvt&&window.__ttsEvt(" + id + ",'end')"); }
+                @Override public void onError(String id) { js("window.__ttsEvt&&window.__ttsEvt(" + id + ",'error')"); }
+            });
+        });
         web.setDownloadListener((url, ua, cd, mime, len) -> {
             try {
                 DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
@@ -53,8 +66,8 @@ public class MainActivity extends Activity {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {}
                 return true;
             }
-            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { v.evaluateJavascript(POLYFILL, null); }
-            @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(POLYFILL, null); }
+            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { v.evaluateJavascript(POLYFILL, null); v.evaluateJavascript(TTS_POLY, null); }
+            @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(POLYFILL, null); v.evaluateJavascript(TTS_POLY, null); }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest req) {
@@ -91,7 +104,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); web.saveState(b); }
-    @Override protected void onDestroy() { if (sr != null) sr.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
 
     void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
     static String q(String s) { return "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ") + "'"; }
@@ -107,6 +120,19 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void stop() { runOnUiThread(() -> { srCont = false; if (sr != null) sr.stopListening(); }); }
         @JavascriptInterface public boolean available() { return SpeechRecognizer.isRecognitionAvailable(MainActivity.this); }
+    }
+    /** جسر النطق: WebView لا يوفّر speechSynthesis، فنستعمل TextToSpeech الأصلي. */
+    class TtsBridge {
+        @JavascriptInterface public void speak(int id, String text, String lang, float rate, float pitch) {
+            runOnUiThread(() -> {
+                if (!ttsReady) { js("window.__ttsEvt&&window.__ttsEvt(" + id + ",'error')"); return; }
+                int r = tts.setLanguage(Locale.forLanguageTag(lang == null || lang.isEmpty() ? "ar" : lang));
+                if (r < 0) tts.setLanguage(new Locale("ar"));
+                tts.setSpeechRate(rate > 0 ? rate : 1f); tts.setPitch(pitch > 0 ? pitch : 1f);
+                tts.speak(text, TextToSpeech.QUEUE_ADD, null, String.valueOf(id));
+            });
+        }
+        @JavascriptInterface public void cancel() { runOnUiThread(() -> { if (ttsReady) tts.stop(); }); }
     }
     void srStart() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { js("window.__srEvt&&window.__srEvt('error','service-not-allowed')"); return; }
@@ -142,6 +168,13 @@ public class MainActivity extends Activity {
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900);
         srRunning = true; sr.startListening(i);
     }
+
+    static final String TTS_POLY = "(function(){if(!window.AndroidTTS||window.__ttsPoly)return;window.__ttsPoly=1;var map={},n=0,pend=0;" +
+        "function U(t){this.text=t;this.lang='';this.rate=1;this.pitch=1;this.volume=1;this.voice=null}" +
+        "window.__ttsEvt=function(id,t){var u=map[id];if(!u)return;if(t==='start'){u.onstart&&u.onstart({});return}delete map[id];pend=Math.max(0,pend-1);if(t==='error'){u.onerror&&u.onerror({error:'synthesis-failed'})}u.onend&&u.onend({})};" +
+        "var ss={speak:function(u){var id=++n;map[id]=u;pend++;AndroidTTS.speak(id,String(u.text||''),u.lang||'ar',u.rate||1,u.pitch||1)},cancel:function(){map={};pend=0;AndroidTTS.cancel()},getVoices:function(){return[]},pause:function(){},resume:function(){},addEventListener:function(){},removeEventListener:function(){}};" +
+        "Object.defineProperty(ss,'speaking',{get:function(){return pend>0}});Object.defineProperty(ss,'pending',{get:function(){return pend>1}});Object.defineProperty(ss,'paused',{get:function(){return false}});" +
+        "Object.defineProperty(window,'SpeechSynthesisUtterance',{value:U,configurable:true,writable:true});Object.defineProperty(window,'speechSynthesis',{value:ss,configurable:true,writable:true})})();";
 
     static final String POLYFILL = "(function(){if(window.__srPoly||window.SpeechRecognition||window.webkitSpeechRecognition||!window.AndroidSR)return;window.__srPoly=1;" +
         "var cur=null;window.__srEvt=function(t,a,b){if(!cur)return;var c=cur;if(t==='start'){c.onstart&&c.onstart({})}" +
