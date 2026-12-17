@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "AndroidSR");
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
         web.addJavascriptInterface(new NetBridge(), "AndroidNet");
+        web.addJavascriptInterface(new NotifBridge(), "AndroidNotif");
         tts = new TextToSpeech(this, st -> {
             ttsReady = (st == TextToSpeech.SUCCESS);
             if (ttsReady) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -207,6 +208,19 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void clean(String id) { try { new File(getCacheDir(), "dl_" + id.replaceAll("[^A-Za-z0-9]", "")).delete(); } catch (Exception e) {} }
     }
     /** جسر النطق: WebView لا يوفّر speechSynthesis، فنستعمل TextToSpeech الأصلي. */
+    class NotifBridge {
+        @JavascriptInterface public boolean allowed() {
+            if (Build.VERSION.SDK_INT >= 33) return checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+            return true;
+        }
+        @JavascriptInterface public void ask() {
+            if (Build.VERSION.SDK_INT >= 33 && !allowed()) runOnUiThread(new Runnable() { public void run() { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 31); } });
+        }
+        @JavascriptInterface public void schedule(int h, int m, String title, String text) { ReminderReceiver.schedule(MainActivity.this, h, m, title, text); }
+        @JavascriptInterface public void cancel() { ReminderReceiver.cancel(MainActivity.this); }
+        @JavascriptInterface public void show(String title, String text) { ReminderReceiver.show(MainActivity.this, title, text); }
+    }
+
     class TtsBridge {
         @JavascriptInterface public void speak(int id, String text, String lang, float rate, float pitch) {
             runOnUiThread(() -> {
