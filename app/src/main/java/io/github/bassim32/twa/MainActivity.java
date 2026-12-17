@@ -15,6 +15,12 @@ import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import java.util.Locale;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.HashMap;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import org.json.JSONArray;
@@ -47,6 +53,7 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         web.addJavascriptInterface(new Bridge(), "AndroidSR");
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
+        web.addJavascriptInterface(new NetBridge(), "AndroidNet");
         tts = new TextToSpeech(this, st -> {
             ttsReady = (st == TextToSpeech.SUCCESS);
             if (ttsReady) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -70,6 +77,19 @@ public class MainActivity extends Activity {
                 if (h.equals(HOST) || h.endsWith(".firebaseapp.com") || h.equals("meet.jit.si")) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {}
                 return true;
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (u != null && "satdl.invalid".equals(u.getHost())) {
+                    String id = String.valueOf(u.getPath()).replaceAll("[^A-Za-z0-9]", "");
+                    File f = new File(getCacheDir(), "dl_" + id);
+                    HashMap<String, String> h = new HashMap<>(); h.put("Access-Control-Allow-Origin", "*");
+                    try {
+                        if (f.exists()) return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(f));
+                    } catch (Exception e) {}
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(v, r);
             }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { v.evaluateJavascript(POLYFILL, null); v.evaluateJavascript(TTS_POLY, null); }
             @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(POLYFILL, null); v.evaluateJavascript(TTS_POLY, null); }
@@ -156,6 +176,35 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void stop() { runOnUiThread(() -> { srCont = false; if (sr != null) sr.stopListening(); }); }
         @JavascriptInterface public boolean available() { return SpeechRecognizer.isRecognitionAvailable(MainActivity.this); }
+    }
+    /** جسر الشبكة: تنزيل ملفات (كتب، صفحات) بدون قيود CORS وتخزينها مؤقتاً ثم قراءتها من الصفحة. */
+    class NetBridge {
+        @JavascriptInterface public void get(String id, String url, int ms) {
+            final String sid = id.replaceAll("[^A-Za-z0-9]", "");
+            new Thread(() -> {
+                File f = new File(getCacheDir(), "dl_" + sid);
+                try {
+                    Uri u = Uri.parse(url); String h = u.getHost() == null ? "" : u.getHost();
+                    if (!"https".equals(u.getScheme()) || !h.contains(".") || h.matches("(\\d+\\.){3}\\d+") || h.endsWith(".local") || h.endsWith(".internal")) throw new Exception("رابط غير مسموح");
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(20000); c.setReadTimeout(Math.max(10000, ms)); c.setInstanceFollowRedirects(true);
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36");
+                    c.setRequestProperty("Accept-Language", "ar,en;q=0.8");
+                    int code = c.getResponseCode();
+                    if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+                    long max = 260L * 1048576, got = 0;
+                    try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(f)) {
+                        byte[] buf = new byte[65536]; int n;
+                        while ((n = in.read(buf)) > 0) { got += n; if (got > max) throw new Exception("الملف كبير جدًا"); out.write(buf, 0, n); }
+                    }
+                    js("window.__netDone&&window.__netDone(" + q(id) + ",true)");
+                } catch (Exception e) {
+                    try { f.delete(); } catch (Exception x) {}
+                    js("window.__netDone&&window.__netDone(" + q(id) + ",false," + q(String.valueOf(e.getMessage())) + ")");
+                }
+            }).start();
+        }
+        @JavascriptInterface public void clean(String id) { try { new File(getCacheDir(), "dl_" + id.replaceAll("[^A-Za-z0-9]", "")).delete(); } catch (Exception e) {} }
     }
     /** جسر النطق: WebView لا يوفّر speechSynthesis، فنستعمل TextToSpeech الأصلي. */
     class TtsBridge {
