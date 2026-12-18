@@ -2,7 +2,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, calendar-reminders-test]
+    branches: [draft-1.60.2]
 permissions:
   contents: write
 jobs:
@@ -38,4 +38,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/*.apk Study-Around-the-World.apk
-          gh release create "build-${{ github.run_number }}" Study-Around-the-World.apk --title "Build ${{ github.run_number }}" --notes "auto" --latest
+          gh release create "draft-1.60.2-build-${{ github.run_number }}" Study-Around-the-World.apk --draft --title "DRAFT 1.60.2 (build ${{ github.run_number }})" --notes "draft for testing, do not publish before testing"
