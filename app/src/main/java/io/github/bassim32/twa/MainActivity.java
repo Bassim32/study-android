@@ -32,7 +32,7 @@ import java.util.ArrayList;
 
 /** تطبيق "دراسة حول العالم": نافذة WebView كاملة بدون أي شريط متصفح أو زر مشاركة. */
 public class MainActivity extends Activity {
-    static final String HOME = "https://bassim32.github.io/study-world/beta/"; // TEST BUILD ONLY: do not merge to main
+    static final String HOME = "https://bassim32.github.io/study-world/";
     static final String HOST = "bassim32.github.io";
     WebView web;
     ValueCallback<Uri[]> fileCb;
