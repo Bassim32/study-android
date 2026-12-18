@@ -216,7 +216,7 @@ public class MainActivity extends Activity {
         String h = u.getHost().toLowerCase(Locale.ROOT), p = u.getPath() == null ? "" : u.getPath(), id = null;
         if (h.equals("youtu.be")) id = p.length() > 1 ? p.substring(1) : null;
         else if (p.equals("/watch")) id = u.getQueryParameter("v");
-        else if (p.startsWith("/shorts/") || p.startsWith("/embed/") || p.startsWith("/live/")) id = p.substring(p.indexOf('/', 1) + 1);
+        else if (p.startsWith("/embed/")) id = p.substring(p.indexOf('/', 1) + 1);
         if (id == null) return null;
         int sl = id.indexOf('/'); if (sl >= 0) id = id.substring(0, sl);
         return id.matches("[A-Za-z0-9_-]{6,15}") ? id : null;
@@ -236,46 +236,150 @@ public class MainActivity extends Activity {
         HashMap<String, String> hd = new HashMap<>(); hd.put("Referer", EMBED_REFERER);
         vidWeb.loadUrl("https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1", hd);
     }
+    /** نوع الرابط داخل شاشة الفيديوهات: 1 نتائج بحث، 2 صفحة مشاهدة، 3 مشغّل مضمّن، 0 ممنوع. */
+    static int vidKind(Uri u) {
+        if (!ytOk(u)) return 0;
+        String h = u.getHost().toLowerCase(Locale.ROOT), p = u.getPath() == null ? "" : u.getPath();
+        if (h.equals("youtu.be")) return videoId(u) != null ? 2 : 0;
+        if (h.contains("nocookie")) return p.startsWith("/embed/") ? 3 : 0;
+        if (p.equals("/results") || p.equals("/results/")) return 1;
+        if (p.equals("/watch")) return videoId(u) != null ? 2 : 0;
+        if (p.startsWith("/embed/")) return 3;
+        return 0;
+    }
+    static final String PFX = "شرح", SFX = "منهج عراقي";
+    /** من عبارة البحث "شرح + الموضوع + المادة + الصف + منهج عراقي" نستخرج الوسط الذي يعدّله الطالب. */
+    static String topicOf(String q) {
+        if (q == null) return "";
+        q = q.trim();
+        if (q.startsWith(PFX)) q = q.substring(PFX.length()).trim();
+        if (q.endsWith(SFX)) q = q.substring(0, q.length() - SFX.length()).trim();
+        return q;
+    }
+    static String resultsUrl(String topic) {
+        return "https://m.youtube.com/results?search_query=" + Uri.encode(PFX + " " + topic.trim() + " " + SFX);
+    }
+    String vidTopic = ""; android.widget.TextView vidTitle; android.widget.EditText vidEdit; String vidJs;
+    static String kwJson(String topic) {
+        JSONArray a = new JSONArray();
+        for (String w : topic.split("\\s+")) if (w.length() >= 3 && !w.matches("[0-9]+")) a.put(w);
+        return a.toString();
+    }
+    void setTopic(String topic) {
+        vidTopic = topic == null ? "" : topic.trim();
+        if (vidTitle != null) vidTitle.setText("🎬 فيديوهات" + (vidTopic.isEmpty() ? "" : ": " + vidTopic));
+        if (vidEdit != null && !vidEdit.getText().toString().equals(vidTopic)) vidEdit.setText(vidTopic);
+    }
+    /** يحقن CSS وفلتر المواضيع (assets/vidfilter.js) في صفحة يوتيوب. */
+    void injectVid(WebView v) {
+        if (v == null) return;
+        try {
+            if (vidJs == null) {
+                InputStream in = getAssets().open("vidfilter.js");
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[4096]; int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                in.close(); vidJs = bo.toString("UTF-8");
+            }
+            v.evaluateJavascript("window.__stKw=" + kwJson(vidTopic) + ";" + vidJs, null);
+        } catch (Exception e) {}
+    }
+    void vidSearch(String topic) {
+        topic = topicOf(topic);
+        if (topic.isEmpty() || vidWeb == null) return;
+        setTopic(topic);
+        vidWeb.loadUrl(resultsUrl(topic));
+    }
+    android.widget.Button vbtn(String text, float d) {
+        android.widget.Button b = new android.widget.Button(this); b.setText(text); b.setTextColor(0xFFFFFFFF); b.setAllCaps(false); b.setTextSize(14);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(); g.setColor(0x33FFFFFF); g.setCornerRadius(18 * d); g.setStroke((int) d, 0x66FFFFFF);
+        b.setBackground(g); b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding((int) (14 * d), (int) (8 * d), (int) (14 * d), (int) (8 * d));
+        return b;
+    }
     void openVideo(String url) {
         Uri u = Uri.parse(url);
-        if (!ytOk(u)) return;
-        final String vid0 = videoId(u);
+        int k0 = vidKind(u);
+        if (k0 == 0) return;
+        final String vid0 = k0 == 1 ? null : videoId(u);
+        if (k0 == 1) { String t = topicOf(u.getQueryParameter("search_query")); if (!t.isEmpty() || vidBox == null) setTopic(t); }
         if (vidBox != null) { if (vid0 != null) playEmbed(vid0); else vidWeb.loadUrl(url); return; }
         float d = getResources().getDisplayMetrics().density;
         vidBox = new android.widget.LinearLayout(this);
         vidBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+        vidBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         vidBox.setBackgroundColor(0xFF0F172A);
         vidBox.setClickable(true);
+        android.widget.LinearLayout head = new android.widget.LinearLayout(this);
+        head.setOrientation(android.widget.LinearLayout.VERTICAL); head.setBackgroundColor(0xFF0E7C86);
+        head.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
         android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
         bar.setOrientation(android.widget.LinearLayout.HORIZONTAL); bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF0E7C86); bar.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
-        android.widget.Button back = new android.widget.Button(this); back.setText("رجوع ›");
+        android.widget.Button back = vbtn("رجوع ›", d);
         back.setOnClickListener(v -> { if (vidWeb != null && vidWeb.canGoBack()) vidWeb.goBack(); else closeVideo(); });
-        android.widget.TextView t = new android.widget.TextView(this); t.setText("🎬 فيديوهات"); t.setTextColor(0xFFFFFFFF); t.setTextSize(16); t.setGravity(android.view.Gravity.CENTER);
-        android.widget.Button close = new android.widget.Button(this); close.setText("✕ إغلاق");
+        vidTitle = new android.widget.TextView(this); vidTitle.setTextColor(0xFFFFFFFF); vidTitle.setTextSize(16); vidTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        vidTitle.setGravity(android.view.Gravity.CENTER); vidTitle.setSingleLine(true); vidTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        vidTitle.setPadding((int) (8 * d), 0, (int) (8 * d), 0);
+        android.widget.Button close = vbtn("✕ إغلاق", d);
         close.setOnClickListener(v -> closeVideo());
         bar.addView(back, new android.widget.LinearLayout.LayoutParams(-2, -2));
-        bar.addView(t, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(vidTitle, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(close, new android.widget.LinearLayout.LayoutParams(-2, -2));
-        vidBox.addView(bar, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        head.addView(bar, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        android.widget.LinearLayout sb = new android.widget.LinearLayout(this);
+        sb.setOrientation(android.widget.LinearLayout.HORIZONTAL); sb.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams sp = new android.widget.LinearLayout.LayoutParams(-1, -2); sp.topMargin = (int) (8 * d);
+        vidEdit = new android.widget.EditText(this); vidEdit.setHint("عدّل الموضوع ثم اضغط بحث"); vidEdit.setSingleLine(true);
+        vidEdit.setTextColor(0xFF0F172A); vidEdit.setHintTextColor(0xFF64748B); vidEdit.setTextSize(15);
+        vidEdit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        android.graphics.drawable.GradientDrawable eg = new android.graphics.drawable.GradientDrawable(); eg.setColor(0xFFFFFFFF); eg.setCornerRadius(18 * d);
+        vidEdit.setBackground(eg); vidEdit.setPadding((int) (14 * d), (int) (8 * d), (int) (14 * d), (int) (8 * d));
+        android.widget.Button go = vbtn("بحث", d);
+        Runnable doSearch = () -> {
+            vidSearch(vidEdit.getText().toString());
+            try { ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(vidEdit.getWindowToken(), 0); } catch (Exception e) {}
+            vidEdit.clearFocus();
+        };
+        go.setOnClickListener(v -> doSearch.run());
+        vidEdit.setOnEditorActionListener((tv, id, ev) -> { doSearch.run(); return true; });
+        android.widget.LinearLayout.LayoutParams ep = new android.widget.LinearLayout.LayoutParams(0, -2, 1f); ep.setMarginEnd((int) (8 * d));
+        sb.addView(vidEdit, ep);
+        sb.addView(go, new android.widget.LinearLayout.LayoutParams(-2, -2));
+        head.addView(sb, sp);
+        vidBox.addView(head, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        setTopic(vidTopic);
         vidWeb = new WebView(this);
         WebSettings s = vidWeb.getSettings();
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false); s.setAllowContentAccess(false);
         s.setUserAgentString("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
         CookieManager.getInstance().setAcceptThirdPartyCookies(vidWeb, true);
+        vidWeb.addJavascriptInterface(new VidJs(), "StudyVid");
         vidWeb.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (isExternalAppScheme(u)) {
                     String fb = "intent".equalsIgnoreCase(u.getScheme()) ? fromIntentUrl(u) : null;
-                    if (fb != null) { Uri f = Uri.parse(fb); if (ytOk(f)) { String id = videoId(f); if (id != null) playEmbed(id); else v.loadUrl(fb); } }
+                    if (fb != null) { Uri f = Uri.parse(fb); int fk = vidKind(f); if (fk == 2) playEmbed(videoId(f)); }
                     return true;
                 }
-                if (!ytOk(u)) return true;
-                String id = videoId(u);
-                if (id != null && !String.valueOf(u.getPath()).startsWith("/embed/")) { playEmbed(id); return true; }
-                return false;
+                int k = vidKind(u);
+                if (k == 2) { playEmbed(videoId(u)); return true; }
+                return k == 0;
+            }
+            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { injectVid(v); }
+            @Override public void onPageFinished(WebView v, String url) { injectVid(v); }
+            /** تنقّل داخل الصفحة (pushState) إلى مكان ممنوع: ارجع فوراً. */
+            @Override public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
+                injectVid(v);
+                Uri u = Uri.parse(url == null ? "" : url);
+                if (!"https".equals(u.getScheme()) || !ytOk(u)) return;
+                int k = vidKind(u);
+                if (k == 1 || k == 3) return;
+                final String id = k == 2 ? videoId(u) : null;
+                v.post(() -> {
+                    if (vidWeb == null) return;
+                    if (vidWeb.canGoBack()) vidWeb.goBack(); else vidWeb.loadUrl(resultsUrl(vidTopic.isEmpty() ? "درس" : vidTopic));
+                    if (id != null) vidWeb.postDelayed(() -> { if (vidWeb != null) playEmbed(id); }, 350);
+                });
             }
         });
         vidWeb.setWebChromeClient(new WebChromeClient() {
@@ -303,7 +407,10 @@ public class MainActivity extends Activity {
         if (vidBox == null) return;
         root.removeView(vidBox);
         try { vidWeb.loadUrl("about:blank"); vidWeb.destroy(); } catch (Exception e) {}
-        vidWeb = null; vidBox = null;
+        vidWeb = null; vidBox = null; vidTitle = null; vidEdit = null; vidTopic = "";
+    }
+    class VidJs {
+        @JavascriptInterface public void play(final String id) { if (id != null && id.matches("[A-Za-z0-9_-]{6,15}")) runOnUiThread(() -> playEmbed(id)); }
     }
     class VideoBridge {
         @JavascriptInterface public void open(String url) { runOnUiThread(() -> openVideo(url)); }
