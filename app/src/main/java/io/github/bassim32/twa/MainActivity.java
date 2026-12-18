@@ -35,6 +35,8 @@ public class MainActivity extends Activity {
     static final String HOME = "https://bassim32.github.io/study-world/";
     static final String HOST = "bassim32.github.io";
     WebView web;
+    android.widget.FrameLayout root;
+    android.widget.LinearLayout vidBox; WebView vidWeb; View vidCustom; WebChromeClient.CustomViewCallback vidCustomCb;
     ValueCallback<Uri[]> fileCb;
     PermissionRequest pendingWeb;
     GeolocationPermissions.Callback pendingGeo; String pendingGeoOrigin;
@@ -44,7 +46,9 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         web = new WebView(this);
-        setContentView(web);
+        root = new android.widget.FrameLayout(this);
+        root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false); s.setGeolocationEnabled(true);
@@ -55,6 +59,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new TtsBridge(), "AndroidTTS");
         web.addJavascriptInterface(new NetBridge(), "AndroidNet");
         web.addJavascriptInterface(new NotifBridge(), "AndroidNotif");
+        web.addJavascriptInterface(new VideoBridge(), "AndroidVideo");
         tts = new TextToSpeech(this, st -> {
             ttsReady = (st == TextToSpeech.SUCCESS);
             if (ttsReady) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -187,9 +192,75 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int rq, int rs, Intent d) {
         if (rq == 21 && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(rs, d)); fileCb = null; }
     }
-    @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (vidCustom != null) { closeVideoFull(); return; } if (vidBox != null) { if (vidWeb != null && vidWeb.canGoBack()) vidWeb.goBack(); else closeVideo(); return; } if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); web.saveState(b); }
-    @Override protected void onDestroy() { if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { try { closeVideo(); } catch (Exception e) {} if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
+
+    /** v1.61.2: شاشة الفيديوهات داخل التطبيق — WebView فوق الصفحة، لروابط youtube.com فقط، مع زر رجوع وزر إغلاق وملء الشاشة. */
+    static boolean ytOk(Uri u) {
+        if (u == null || !"https".equals(u.getScheme()) || u.getHost() == null) return false;
+        String h = u.getHost().toLowerCase(Locale.ROOT);
+        return h.equals("youtube.com") || h.endsWith(".youtube.com");
+    }
+    void openVideo(String url) {
+        Uri u = Uri.parse(url);
+        if (!ytOk(u)) return;
+        if (vidBox != null) { vidWeb.loadUrl(url); return; }
+        float d = getResources().getDisplayMetrics().density;
+        vidBox = new android.widget.LinearLayout(this);
+        vidBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+        vidBox.setBackgroundColor(0xFF0F172A);
+        vidBox.setClickable(true);
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setOrientation(android.widget.LinearLayout.HORIZONTAL); bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xFF0E7C86); bar.setPadding((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (6 * d));
+        android.widget.Button back = new android.widget.Button(this); back.setText("رجوع ›");
+        back.setOnClickListener(v -> { if (vidWeb != null && vidWeb.canGoBack()) vidWeb.goBack(); else closeVideo(); });
+        android.widget.TextView t = new android.widget.TextView(this); t.setText("🎬 فيديوهات"); t.setTextColor(0xFFFFFFFF); t.setTextSize(16); t.setGravity(android.view.Gravity.CENTER);
+        android.widget.Button close = new android.widget.Button(this); close.setText("✕ إغلاق");
+        close.setOnClickListener(v -> closeVideo());
+        bar.addView(back, new android.widget.LinearLayout.LayoutParams(-2, -2));
+        bar.addView(t, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(close, new android.widget.LinearLayout.LayoutParams(-2, -2));
+        vidBox.addView(bar, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        vidWeb = new WebView(this);
+        WebSettings s = vidWeb.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        vidWeb.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !ytOk(r.getUrl()); }
+        });
+        vidWeb.setWebChromeClient(new WebChromeClient() {
+            @Override public void onShowCustomView(View view, CustomViewCallback cb) {
+                if (vidCustom != null) { cb.onCustomViewHidden(); return; }
+                vidCustom = view; vidCustomCb = cb;
+                view.setBackgroundColor(0xFF000000);
+                root.addView(view, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            }
+            @Override public void onHideCustomView() { closeVideoFull(); }
+        });
+        vidBox.addView(vidWeb, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        root.addView(vidBox, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        vidWeb.loadUrl(url);
+    }
+    void closeVideoFull() {
+        if (vidCustom == null) return;
+        root.removeView(vidCustom); vidCustom = null;
+        if (vidCustomCb != null) { try { vidCustomCb.onCustomViewHidden(); } catch (Exception e) {} vidCustomCb = null; }
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+    void closeVideo() {
+        closeVideoFull();
+        if (vidBox == null) return;
+        root.removeView(vidBox);
+        try { vidWeb.loadUrl("about:blank"); vidWeb.destroy(); } catch (Exception e) {}
+        vidWeb = null; vidBox = null;
+    }
+    class VideoBridge {
+        @JavascriptInterface public void open(String url) { runOnUiThread(() -> openVideo(url)); }
+        @JavascriptInterface public void close() { runOnUiThread(() -> closeVideo()); }
+    }
 
     void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
     static String q(String s) { return "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ") + "'"; }
@@ -233,6 +304,8 @@ public class MainActivity extends Activity {
                 }
             }).start();
         }
+        /** v1.61.2: يمسح كاش الـ WebView عند تحديث المحتوى كي لا تعود النسخة القديمة. */
+        @JavascriptInterface public void clearWebCache() { runOnUiThread(() -> { try { web.clearCache(true); } catch (Exception e) {} }); }
         @JavascriptInterface public void clean(String id) { try { new File(getCacheDir(), "dl_" + id.replaceAll("[^A-Za-z0-9]", "")).delete(); } catch (Exception e) {} }
     }
     /** جسر النطق: WebView لا يوفّر speechSynthesis، فنستعمل TextToSpeech الأصلي. */
