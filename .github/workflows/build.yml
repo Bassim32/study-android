@@ -2,7 +2,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, calendar-reminders-test]
+    branches: [main]
 permissions:
   contents: write
 jobs:
@@ -21,12 +21,17 @@ jobs:
           KS: ${{ secrets.KEYSTORE_B64 }}
         run: |
           if [ -n "$KS" ]; then echo "$KS" | base64 -d > $RUNNER_TEMP/release.keystore; echo "KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> $GITHUB_ENV; fi
+      - name: Compute versionCode
+        run: |
+          VC=$(( ${{ github.run_number }} * 100 ))
+          if [ "$VC" -le 1800 ]; then echo "versionCode $VC must be above 1800 (the tested draft)"; exit 1; fi
+          echo "VERSION_CODE=$VC" >> $GITHUB_ENV
+          echo "Publishing versionCode $VC (tag build-${{ github.run_number }})"
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          VERSION_CODE: ${{ github.run_number }}00
         run: gradle --no-daemon assembleRelease
       - uses: actions/upload-artifact@v4
         with:
@@ -38,4 +43,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/*.apk Study-Around-the-World.apk
-          gh release create "build-${{ github.run_number }}" Study-Around-the-World.apk --title "Build ${{ github.run_number }}" --notes "auto" --latest
+          gh release create "build-${{ github.run_number }}" Study-Around-the-World.apk --title "Build ${{ github.run_number }}" --notes "versionCode=$VERSION_CODE" --latest

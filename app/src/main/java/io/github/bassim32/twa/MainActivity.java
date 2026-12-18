@@ -117,7 +117,25 @@ public class MainActivity extends Activity {
         });
         if (b != null) web.restoreState(b); else web.loadUrl(HOME);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        watchDownload();
         checkUpdate();
+    }
+    /** عند انتهاء تنزيل التحديث يُفتح مثبّت الحزمة مباشرة. */
+    void watchDownload() {
+        android.content.BroadcastReceiver rc = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, Intent i) {
+                long id = i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (id != getSharedPreferences("upd", MODE_PRIVATE).getLong("dl_id", -2)) return;
+                try {
+                    Uri u = ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).getUriForDownloadedFile(id);
+                    if (u == null) return;
+                    Intent in = new Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(in);
+                } catch (Exception e) {}
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(rc, new android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), android.content.Context.RECEIVER_EXPORTED);
+        else registerReceiver(rc, new android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
     }
     /** تحديث تلقائي: يقارن رقم البناء الحالي بآخر Release منشور ويعرض نافذة تحديث. */
     void checkUpdate() {
@@ -129,23 +147,33 @@ public class MainActivity extends Activity {
                 java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream()));
                 StringBuilder sb = new StringBuilder(); String ln; while ((ln = br.readLine()) != null) sb.append(ln);
                 JSONObject o = new JSONObject(sb.toString());
-                int latest = Integer.parseInt(o.getString("tag_name").replaceAll("\\D", "")) * 100;
+                /* the release states its versionCode in the notes ("versionCode=1900"); only a plain "build-<run>" tag is a fallback (= run*100, the same formula the workflow uses). Anything else (drafts, other tags) is ignored. */
+                java.util.regex.Matcher mc = java.util.regex.Pattern.compile("versionCode=(\\d+)").matcher(o.optString("body", ""));
+                java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^build-(\\d+)$").matcher(o.getString("tag_name"));
+                if (!mc.find() && !mt.matches()) return;
+                long latest = mc.find(0) ? Long.parseLong(mc.group(1)) : Long.parseLong(mt.group(1)) * 100L;
                 android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 long cur = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
                 JSONArray as = o.getJSONArray("assets");
                 if (latest <= cur || as.length() == 0) return;
+                final String tag = o.getString("tag_name");
+                final android.content.SharedPreferences sp = getSharedPreferences("upd", MODE_PRIVATE);
+                if (tag.equals(sp.getString("later_tag", "")) && System.currentTimeMillis() - sp.getLong("later_at", 0) < 12L * 3600000L) return;
                 final String url = as.getJSONObject(0).getString("browser_download_url");
                 runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
-                    .setTitle("يتوفر تحديث جديد").setMessage("نسخة أحدث من التطبيق جاهزة. اضغط تحديث ثم افتح الملف بعد التنزيل لتثبيته.")
+                    .setTitle("يتوفر تحديث جديد").setMessage("نسخة أحدث من التطبيق جاهزة. اضغط تحديث وسيُفتح المثبّت بعد التنزيل.")
                     .setPositiveButton("تحديث", (d, w) -> {
                         try {
+                            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                            long old = sp.getLong("dl_id", -1); if (old != -1) { try { dm.remove(old); } catch (Exception e2) {} }
                             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
                             r.setMimeType("application/vnd.android.package-archive");
                             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Study-Around-the-World.apk");
-                            ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Study-Around-the-World-" + tag + ".apk");
+                            long id = dm.enqueue(r); sp.edit().putLong("dl_id", id).apply();
+                            android.widget.Toast.makeText(MainActivity.this, "جارٍ تنزيل التحديث… سيُفتح المثبّت تلقائياً", android.widget.Toast.LENGTH_LONG).show();
                         } catch (Exception e) { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                    }).setNegativeButton("لاحقاً", null).show());
+                    }).setNegativeButton("لاحقاً", (d, w) -> sp.edit().putString("later_tag", tag).putLong("later_at", System.currentTimeMillis()).apply()).show());
             } catch (Exception e) {}
         }).start();
     }
