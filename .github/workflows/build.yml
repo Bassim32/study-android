@@ -33,7 +33,7 @@ jobs:
           name: Study-Around-the-World-APK
           path: app/build/outputs/apk/release/*.apk
       - name: Publish release for in-app update (main only; test branches only keep the artifact)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/draft-1.60.2'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
