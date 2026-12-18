@@ -80,6 +80,8 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl(); String h = u.getHost() == null ? "" : u.getHost();
+                if (ytOk(u)) { openVideo(u.toString()); return true; }
+                if (isExternalAppScheme(u)) return true;
                 if (h.equals(HOST) || h.endsWith(".firebaseapp.com") || h.equals("meet.jit.si")) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {}
                 return true;
@@ -200,12 +202,45 @@ public class MainActivity extends Activity {
     static boolean ytOk(Uri u) {
         if (u == null || !"https".equals(u.getScheme()) || u.getHost() == null) return false;
         String h = u.getHost().toLowerCase(Locale.ROOT);
-        return h.equals("youtube.com") || h.endsWith(".youtube.com");
+        return h.equals("youtube.com") || h.endsWith(".youtube.com") || h.equals("youtu.be") || h.equals("youtube-nocookie.com") || h.endsWith(".youtube-nocookie.com");
+    }
+    /** intent:// و vnd.youtube: و market: وأي مخطط يفتح تطبيقاً خارجياً — يُحجب دائماً. */
+    static boolean isExternalAppScheme(Uri u) {
+        String sc = u == null ? null : u.getScheme(); if (sc == null) return true;
+        sc = sc.toLowerCase(Locale.ROOT);
+        return sc.equals("intent") || sc.equals("vnd.youtube") || sc.equals("market") || sc.equals("youtube") || sc.equals("android-app");
+    }
+    /** يستخرج معرّف الفيديو من watch?v= و youtu.be/ID و shorts/ID و embed/ID، أو null. */
+    static String videoId(Uri u) {
+        if (u == null || u.getHost() == null) return null;
+        String h = u.getHost().toLowerCase(Locale.ROOT), p = u.getPath() == null ? "" : u.getPath(), id = null;
+        if (h.equals("youtu.be")) id = p.length() > 1 ? p.substring(1) : null;
+        else if (p.equals("/watch")) id = u.getQueryParameter("v");
+        else if (p.startsWith("/shorts/") || p.startsWith("/embed/") || p.startsWith("/live/")) id = p.substring(p.indexOf('/', 1) + 1);
+        if (id == null) return null;
+        int sl = id.indexOf('/'); if (sl >= 0) id = id.substring(0, sl);
+        return id.matches("[A-Za-z0-9_-]{6,15}") ? id : null;
+    }
+    /** intent://...;S.browser_fallback_url=...;end — نستخرج رابط يوتيوب منه بدل فتح التطبيق. */
+    static String fromIntentUrl(Uri u) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("S\\.browser_fallback_url=([^;]+)").matcher(u.toString());
+            if (m.find()) return Uri.decode(m.group(1));
+        } catch (Exception e) {}
+        return null;
+    }
+    static final String EMBED_REFERER = "https://bassim32.github.io/study-world/";
+    /** المشغّل الداخلي youtube-nocookie.com/embed/ID (مع Referer حتى لا يرفضه يوتيوب). */
+    void playEmbed(String id) {
+        if (vidWeb == null) return;
+        HashMap<String, String> hd = new HashMap<>(); hd.put("Referer", EMBED_REFERER);
+        vidWeb.loadUrl("https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1", hd);
     }
     void openVideo(String url) {
         Uri u = Uri.parse(url);
         if (!ytOk(u)) return;
-        if (vidBox != null) { vidWeb.loadUrl(url); return; }
+        final String vid0 = videoId(u);
+        if (vidBox != null) { if (vid0 != null) playEmbed(vid0); else vidWeb.loadUrl(url); return; }
         float d = getResources().getDisplayMetrics().density;
         vidBox = new android.widget.LinearLayout(this);
         vidBox.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -227,8 +262,21 @@ public class MainActivity extends Activity {
         WebSettings s = vidWeb.getSettings();
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setUserAgentString("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
+        CookieManager.getInstance().setAcceptThirdPartyCookies(vidWeb, true);
         vidWeb.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !ytOk(r.getUrl()); }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (isExternalAppScheme(u)) {
+                    String fb = "intent".equalsIgnoreCase(u.getScheme()) ? fromIntentUrl(u) : null;
+                    if (fb != null) { Uri f = Uri.parse(fb); if (ytOk(f)) { String id = videoId(f); if (id != null) playEmbed(id); else v.loadUrl(fb); } }
+                    return true;
+                }
+                if (!ytOk(u)) return true;
+                String id = videoId(u);
+                if (id != null && !String.valueOf(u.getPath()).startsWith("/embed/")) { playEmbed(id); return true; }
+                return false;
+            }
         });
         vidWeb.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback cb) {
@@ -242,7 +290,7 @@ public class MainActivity extends Activity {
         });
         vidBox.addView(vidWeb, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(vidBox, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        vidWeb.loadUrl(url);
+        if (vid0 != null) playEmbed(vid0); else vidWeb.loadUrl(url);
     }
     void closeVideoFull() {
         if (vidCustom == null) return;
