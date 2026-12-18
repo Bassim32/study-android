@@ -2,7 +2,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, calendar-reminders-test]
 permissions:
   contents: write
 jobs:
@@ -32,7 +32,8 @@ jobs:
         with:
           name: Study-Around-the-World-APK
           path: app/build/outputs/apk/release/*.apk
-      - name: Publish release for in-app update
+      - name: Publish release for in-app update (main only; test branches only keep the artifact)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -219,6 +219,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void schedule(int h, int m, String title, String text) { ReminderReceiver.schedule(MainActivity.this, h, m, title, text); }
         @JavascriptInterface public void cancel() { ReminderReceiver.cancel(MainActivity.this); }
         @JavascriptInterface public void show(String title, String text) { ReminderReceiver.show(MainActivity.this, title, text); }
+        /** تذكير لمرة واحدة بوقت محدد (مللي ثانية منذ 1970) لحدث أو امتحان في التقويم */
+        @JavascriptInterface public void scheduleAt(String id, double whenMs, String title, String text) { ReminderReceiver.scheduleOnce(MainActivity.this, id, (long) whenMs, title, text); }
+        @JavascriptInterface public void cancelAt(String id) { ReminderReceiver.cancelOnce(MainActivity.this, id); }
     }
 
     class TtsBridge {
