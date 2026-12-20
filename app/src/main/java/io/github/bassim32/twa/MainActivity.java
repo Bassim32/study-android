@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     WebView web;
     android.widget.FrameLayout root;
     android.widget.LinearLayout vidBox; WebView vidWeb; View vidCustom; WebChromeClient.CustomViewCallback vidCustomCb;
+    android.widget.LinearLayout pgBox; WebView pgWeb; android.widget.TextView pgTitle; // v1.74.0: library pages inside the app
     ValueCallback<Uri[]> fileCb;
     WebChromeClient.FileChooserParams chooserParams; Uri camUri;
     PermissionRequest pendingWeb;
@@ -62,6 +63,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new NotifBridge(), "AndroidNotif");
         web.addJavascriptInterface(new SecureBridge(), "AndroidSecure");
         web.addJavascriptInterface(new VideoBridge(), "AndroidVideo");
+        web.addJavascriptInterface(new PageBridge(), "AndroidPage");
         tts = new TextToSpeech(this, st -> {
             ttsReady = (st == TextToSpeech.SUCCESS);
             if (ttsReady) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -253,9 +255,9 @@ public class MainActivity extends Activity {
             fileCb.onReceiveValue(r); fileCb = null;
         }
     }
-    @Override public void onBackPressed() { if (vidCustom != null) { closeVideoFull(); return; } if (vidBox != null) { if (vidWeb != null && vidWeb.canGoBack()) vidWeb.goBack(); else closeVideo(); return; } if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (pgBox != null) { if (pgWeb != null && pgWeb.canGoBack()) pgWeb.goBack(); else closePage(); return; } if (vidCustom != null) { closeVideoFull(); return; } if (vidBox != null) { if (vidWeb != null && vidWeb.canGoBack()) vidWeb.goBack(); else closeVideo(); return; } if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); web.saveState(b); }
-    @Override protected void onDestroy() { try { closeVideo(); } catch (Exception e) {} if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { try { closePage(); } catch (Exception e) {} try { closeVideo(); } catch (Exception e) {} if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
 
     /** v1.61.2: شاشة الفيديوهات داخل التطبيق — WebView فوق الصفحة، لروابط youtube.com فقط، مع زر رجوع وزر إغلاق وملء الشاشة. */
     static boolean ytOk(Uri u) {
@@ -474,6 +476,67 @@ public class MainActivity extends Activity {
     class VideoBridge {
         @JavascriptInterface public void open(String url) { runOnUiThread(() -> openVideo(url)); }
         @JavascriptInterface public void close() { runOnUiThread(() -> closeVideo()); }
+    }
+
+    /** v1.74.0: صفحات المكتبات (الشاملة، العتبات، رافد، OpenStax، LibreTexts، archive.org) داخل التطبيق: WebView منفصل بلا أي جسر أصلي، لمضيفات معروفة فقط (https)، مع رجوع وإغلاق. روابط غيرها داخل الصفحة تُحجب. */
+    static boolean pageOk(Uri u) {
+        if (u == null || !"https".equals(u.getScheme()) || u.getHost() == null) return false;
+        String h = u.getHost().toLowerCase(Locale.ROOT);
+        String[] ok = {"shamela.ws", "imamhussain.org", "alkafeel.net", "rafed.net", "archive.org", "openstax.org", "libretexts.org"};
+        for (String d : ok) if (h.equals(d) || h.endsWith("." + d)) return true;
+        return false;
+    }
+    void openPage(String url, String title) {
+        Uri u = Uri.parse(url == null ? "" : url);
+        if (!pageOk(u)) { try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {} return; }
+        if (pgBox != null) { if (pgTitle != null) pgTitle.setText(title == null ? "" : title); pgWeb.loadUrl(url); return; }
+        float d = getResources().getDisplayMetrics().density;
+        pgBox = new android.widget.LinearLayout(this);
+        pgBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+        pgBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        pgBox.setBackgroundColor(0xFF0F172A);
+        pgBox.setClickable(true);
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setOrientation(android.widget.LinearLayout.HORIZONTAL); bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xFF0E7C86);
+        bar.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+        android.widget.Button back = vbtn("رجوع ›", d);
+        back.setOnClickListener(v -> { if (pgWeb != null && pgWeb.canGoBack()) pgWeb.goBack(); else closePage(); });
+        pgTitle = new android.widget.TextView(this); pgTitle.setText(title == null ? "" : title);
+        pgTitle.setTextColor(0xFFFFFFFF); pgTitle.setTextSize(16); pgTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        pgTitle.setGravity(android.view.Gravity.CENTER); pgTitle.setSingleLine(true); pgTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        pgTitle.setPadding((int) (8 * d), 0, (int) (8 * d), 0);
+        android.widget.Button close = vbtn("✕ إغلاق", d);
+        close.setOnClickListener(v -> closePage());
+        bar.addView(back, new android.widget.LinearLayout.LayoutParams(-2, -2));
+        bar.addView(pgTitle, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(close, new android.widget.LinearLayout.LayoutParams(-2, -2));
+        pgBox.addView(bar, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        pgWeb = new WebView(this);
+        WebSettings s = pgWeb.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        pgWeb.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView wv, WebResourceRequest rq) {
+                Uri t = rq.getUrl();
+                if (isExternalAppScheme(t)) return true;
+                return !pageOk(t); // true = block links that leave the allowed sites
+            }
+        });
+        pgWeb.setDownloadListener((dUrl, ua, cd, mime, len) -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(dUrl))); } catch (Exception e) {} });
+        pgBox.addView(pgWeb, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        root.addView(pgBox, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        pgWeb.loadUrl(url);
+    }
+    void closePage() {
+        if (pgBox == null) return;
+        root.removeView(pgBox);
+        try { pgWeb.loadUrl("about:blank"); pgWeb.destroy(); } catch (Exception e) {}
+        pgWeb = null; pgBox = null; pgTitle = null;
+    }
+    class PageBridge {
+        @JavascriptInterface public void open(String url, String title) { runOnUiThread(() -> openPage(url, title)); }
+        @JavascriptInterface public void close() { runOnUiThread(() -> closePage()); }
     }
 
     void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
