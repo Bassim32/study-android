@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     android.widget.LinearLayout pgBox; WebView pgWeb; android.widget.TextView pgTitle; // v1.74.0: library pages inside the app
     ValueCallback<Uri[]> fileCb;
     WebChromeClient.FileChooserParams chooserParams; Uri camUri;
-    PermissionRequest pendingWeb;
+    PermissionRequest pendingWeb; ArrayList<String> pendingWebRes;
     GeolocationPermissions.Callback pendingGeo; String pendingGeoOrigin;
     TextToSpeech tts; boolean ttsReady = false;
     SpeechRecognizer sr; boolean srCont = false, srRunning = false; String srLang = "ar-IQ";
@@ -113,13 +113,17 @@ public class MainActivity extends Activity {
                 // H7: camera / microphone only for our own page and the call service
                 Uri ro = req.getOrigin(); String rh = ro == null || ro.getHost() == null ? "" : ro.getHost();
                 if (!"https".equals(ro == null ? "" : ro.getScheme()) || !(rh.equals(HOST) || rh.equals("meet.jit.si"))) { req.deny(); return; }
-                ArrayList<String> need = new ArrayList<>();
+                // v1.90.0: microphone and camera are asked for SEPARATELY and only what the page asked for is granted:
+                // a microphone-only request needs RECORD_AUDIO only (no camera involved), a camera request needs CAMERA only.
+                ArrayList<String> res = new ArrayList<>(), need = new ArrayList<>();
                 for (String r : req.getResources()) {
-                    if (r.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) need.add(Manifest.permission.RECORD_AUDIO);
-                    if (r.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) { need.add(Manifest.permission.CAMERA); setSecure(true); }
+                    if (r.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) { res.add(r); if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.RECORD_AUDIO); }
+                    if (r.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) { res.add(r); setSecure(true); if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.CAMERA); }
                 }
-                if (need.isEmpty() || have(need)) { req.grant(req.getResources()); return; }
-                pendingWeb = req; requestPermissions(need.toArray(new String[0]), 11);
+                if (res.isEmpty()) { req.deny(); return; }
+                if (need.isEmpty()) { req.grant(res.toArray(new String[0])); return; }
+                if (pendingWeb != null) { try { pendingWeb.deny(); } catch (Exception e) {} }
+                pendingWeb = req; pendingWebRes = res; requestPermissions(need.toArray(new String[0]), 11);
             }
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
                 if (origin == null || !origin.equals("https://" + HOST)) { cb.invoke(origin, false, false); return; } // H7: location only for our own page
@@ -236,7 +240,16 @@ public class MainActivity extends Activity {
     boolean have(ArrayList<String> p) { for (String x : p) if (checkSelfPermission(x) != PackageManager.PERMISSION_GRANTED) return false; return true; }
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         boolean ok = res.length > 0; for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
-        if (code == 11 && pendingWeb != null) { if (ok) pendingWeb.grant(pendingWeb.getResources()); else pendingWeb.deny(); pendingWeb = null; }
+        if (code == 11 && pendingWeb != null) {
+            // v1.90.0: grant each requested resource whose Android permission is now held (mic without camera, camera without mic)
+            ArrayList<String> okRes = new ArrayList<>();
+            if (pendingWebRes != null) for (String r : pendingWebRes) {
+                if (r.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) okRes.add(r);
+                if (r.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) okRes.add(r);
+            }
+            if (okRes.isEmpty()) pendingWeb.deny(); else pendingWeb.grant(okRes.toArray(new String[0]));
+            pendingWeb = null; pendingWebRes = null;
+        }
         if (code == 12 && pendingGeo != null) { pendingGeo.invoke(pendingGeoOrigin, ok, false); pendingGeo = null; }
         if (code == 13) { if (ok) srStart(); else js("window.__srEvt&&window.__srEvt('error','not-allowed')"); }
         if (code == 14) {
